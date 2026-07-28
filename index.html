@@ -530,14 +530,22 @@ textarea.form-input { resize: vertical; min-height: 80px; }
 .form-hint { font-size: 0.75rem; color: var(--text3); }
 
 /* Tag chip input */
+/* 태그 입력 필드: 칩 개수나 자동완성 목록 표시 여부와 무관하게 높이가 항상 고정되어
+   모달 크기가 흔들리지 않는다. */
+.tag-field { position: relative; }
 .tag-box {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  display: flex; flex-wrap: nowrap; align-items: center; gap: 6px;
   background: var(--surface);
   border: 1px solid var(--border2);
   border-radius: var(--radius-lg);
   padding: 7px 10px;
   cursor: text;
+  height: 40px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
 }
+.tag-box::-webkit-scrollbar { display: none; }
 .tag-chip-list { display: contents; }
 .tag-chip {
   display: inline-flex; align-items: center; gap: 4px;
@@ -546,6 +554,7 @@ textarea.form-input { resize: vertical; min-height: 80px; }
   padding: 3px 6px 3px 10px;
   border-radius: var(--radius-pill);
   white-space: nowrap;
+  flex-shrink: 0;
 }
 .tag-chip-x {
   background: none; border: none; cursor: pointer;
@@ -554,7 +563,7 @@ textarea.form-input { resize: vertical; min-height: 80px; }
 }
 .tag-chip-x:hover { color: var(--red); }
 .tag-raw-input {
-  flex: 1; min-width: 90px;
+  flex: 1 0 90px;
   border: none; outline: none;
   background: transparent;
   font-family: inherit; font-size: 0.875rem;
@@ -563,11 +572,14 @@ textarea.form-input { resize: vertical; min-height: 80px; }
 }
 .tag-suggest-box {
   display: none;
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0; right: 0;
+  z-index: 50;
   border: 1px solid var(--border2);
   border-radius: var(--radius-md);
   background: var(--surface);
   box-shadow: var(--shadow-card);
-  margin-top: 4px;
   max-height: 160px;
   overflow-y: auto;
 }
@@ -785,14 +797,16 @@ select option { background: var(--surface); color: var(--text2); }
       </div>
       <div class="form-group">
         <label>카테고리 / 태그</label>
-        <div class="tag-box" id="fCatBox" onclick="focusTagInputBox('fCatBox')">
-          <span class="tag-chip-list" id="fCatBoxChipList"></span>
-          <input class="tag-raw-input" id="fCatBoxRawInput" placeholder="태그 입력 후 Enter" autocomplete="off"
-            oninput="onTagInputChange('fCatBox')"
-            onkeydown="onTagInputKeydown(event,'fCatBox')"
-            onblur="setTimeout(()=>hideTagSuggest('fCatBox'),150)">
+        <div class="tag-field">
+          <div class="tag-box" id="fCatBox" onclick="focusTagInputBox('fCatBox')">
+            <span class="tag-chip-list" id="fCatBoxChipList"></span>
+            <input class="tag-raw-input" id="fCatBoxRawInput" placeholder="태그 입력 후 Enter" autocomplete="off"
+              oninput="onTagInputChange('fCatBox')"
+              onkeydown="onTagInputKeydown(event,'fCatBox')"
+              onblur="setTimeout(()=>hideTagSuggest('fCatBox'),150)">
+          </div>
+          <div class="tag-suggest-box" id="fCatBoxSuggestBox"></div>
         </div>
-        <div class="tag-suggest-box" id="fCatBoxSuggestBox"></div>
         <div class="form-hint">Enter 또는 콤마(,)로 태그 추가 · Backspace로 마지막 태그 삭제</div>
       </div>
       <div class="form-group">
@@ -821,14 +835,16 @@ select option { background: var(--surface); color: var(--text2); }
     <div class="form-body">
       <div class="form-group">
         <label>카테고리 / 태그</label>
-        <div class="tag-box" id="eCatBox" onclick="focusTagInputBox('eCatBox')">
-          <span class="tag-chip-list" id="eCatBoxChipList"></span>
-          <input class="tag-raw-input" id="eCatBoxRawInput" placeholder="태그 입력 후 Enter" autocomplete="off"
-            oninput="onTagInputChange('eCatBox')"
-            onkeydown="onTagInputKeydown(event,'eCatBox')"
-            onblur="setTimeout(()=>hideTagSuggest('eCatBox'),150)">
+        <div class="tag-field">
+          <div class="tag-box" id="eCatBox" onclick="focusTagInputBox('eCatBox')">
+            <span class="tag-chip-list" id="eCatBoxChipList"></span>
+            <input class="tag-raw-input" id="eCatBoxRawInput" placeholder="태그 입력 후 Enter" autocomplete="off"
+              oninput="onTagInputChange('eCatBox')"
+              onkeydown="onTagInputKeydown(event,'eCatBox')"
+              onblur="setTimeout(()=>hideTagSuggest('eCatBox'),150)">
+          </div>
+          <div class="tag-suggest-box" id="eCatBoxSuggestBox"></div>
         </div>
-        <div class="tag-suggest-box" id="eCatBoxSuggestBox"></div>
       </div>
       <div class="form-group">
         <label>날짜</label>
@@ -1551,9 +1567,20 @@ function addTagFromInput(boxId) {
   }
   input.value = '';
   hideTagSuggest(boxId);
+  scrollTagBoxToEnd(boxId);
+}
+
+// 칩이 늘어나면 입력칸이 가로 스크롤 밖으로 밀리므로 항상 끝으로 스크롤해 입력칸을 보이게 유지
+function scrollTagBoxToEnd(boxId) {
+  const box = document.getElementById(boxId);
+  if (box) box.scrollLeft = box.scrollWidth;
 }
 
 function onTagInputKeydown(e, boxId) {
+  // 한글 등 IME 조합 중에 눌린 Enter는 "조합 확정"용이라 태그 추가에 쓰면 안 된다.
+  // (조합 중 입력칸을 비우면 확정된 마지막 음절이 다시 삽입되어 중복으로 남는다.)
+  if (e.isComposing || e.keyCode === 229) return;
+
   if (e.key === 'Enter' || e.key === ',') {
     e.preventDefault();
     addTagFromInput(boxId);
@@ -1591,6 +1618,7 @@ function pickTagSuggest(boxId, tag) {
   const input = document.getElementById(boxId + 'RawInput');
   if (input) { input.value = ''; input.focus(); }
   hideTagSuggest(boxId);
+  scrollTagBoxToEnd(boxId);
 }
 
 function hideTagSuggest(boxId) {
