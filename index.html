@@ -289,6 +289,28 @@ a { color: var(--accent2); }
   box-shadow: none;
 }
 .btn-outline:hover { background: var(--surface2); color: var(--text); box-shadow: none; }
+/* 삭제 버튼: 평소엔 조용하게, 확인 단계에서만 빨갛게 */
+.btn-danger-ghost {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text3);
+  box-shadow: none;
+}
+.btn-danger-ghost:hover { background: var(--surface3); color: var(--red); box-shadow: none; }
+.btn-danger {
+  background: var(--red);
+  color: #fff;
+  border: none;
+  box-shadow: none;
+}
+.btn-danger:hover { opacity: 0.88; box-shadow: none; }
+.delete-confirm-msg {
+  margin-right: auto;
+  font-size: 0.76rem;
+  color: var(--red);
+  align-self: center;
+  line-height: 1.4;
+}
 .btn-icon {
   background: var(--surface2);
   border: 1px solid var(--border);
@@ -690,7 +712,8 @@ select option { background: var(--surface); color: var(--text2); }
   </button>
 
   <p style="font-size:0.78rem; color:var(--text3)">
-    Google Spreadsheets 읽기/쓰기 권한을 요청합니다
+    Google Spreadsheets 읽기/쓰기 권한을 요청합니다<br>
+    <span id="buildLabel" style="font-size:0.7rem; opacity:0.7"></span>
   </p>
 </div>
 
@@ -860,9 +883,15 @@ select option { background: var(--surface); color: var(--text2); }
         <textarea class="form-input" id="eComment" rows="4" placeholder="이 레퍼런스에 대한 메모나 포인트..."></textarea>
       </div>
     </div>
-    <div class="form-footer">
+    <div class="form-footer" id="editFooterDefault">
+      <button class="btn btn-danger-ghost" onclick="requestDeleteRef()" style="margin-right:auto;">🗑 삭제</button>
       <button class="btn btn-outline" onclick="closeEditModal()">취소</button>
       <button class="btn" id="editSubmitBtn" onclick="saveEditModal()">저장</button>
+    </div>
+    <div class="form-footer" id="editFooterConfirm" style="display:none;">
+      <span class="delete-confirm-msg">시트에서 행이 삭제되고 되돌릴 수 없어요.</span>
+      <button class="btn btn-outline" onclick="cancelDeleteRef()">취소</button>
+      <button class="btn btn-danger" id="editDeleteConfirmBtn" onclick="confirmDeleteRef()">삭제</button>
     </div>
   </div>
 </div>
@@ -877,6 +906,7 @@ select option { background: var(--surface); color: var(--text2); }
 //  아래 YOUR_CLIENT_ID 자리에 넣으세요.
 //  자세한 방법: README.md 참고
 // ═══════════════════════════════════════════════════════════
+const BUILD = '2026-12-18a';
 const CLIENT_ID = '586775187057-s7a5rgs10d6tp94pd9qtbme355rgenve.apps.googleusercontent.com';
 
 const SCOPES = [
@@ -896,6 +926,13 @@ let gapiReady = false;
 let gisReady = false;
 let tokenClient;
 let isRefreshing = false;
+
+// 비상 탈출구: 주소 뒤에 ?reset=1 을 붙여 접속하면 저장된 시트/로그인 정보를 지우고 처음부터 시작한다.
+if (/[?&]reset=1/.test(location.search)) {
+  ['vrb_sheetId','vrb_sheetName','vrb_token','vrb_token_expiry','vrb_consented']
+    .forEach(k => localStorage.removeItem(k));
+}
+
 let sheetId = localStorage.getItem('vrb_sheetId') || '';
 let sheetName = localStorage.getItem('vrb_sheetName') || '레퍼런스';
 let allData = [];
@@ -904,6 +941,9 @@ let editingRowIndex = null;
 
 // ── INIT ───────────────────────────────────────────────────
 window.addEventListener('load', () => {
+  console.log('%cCP Reference Board build ' + BUILD, 'color:#5B8DEF;font-weight:bold');
+  const bl = document.getElementById('buildLabel');
+  if (bl) bl.textContent = 'build ' + BUILD;
   if (CLIENT_ID === 'YOUR_CLIENT_ID') {
     document.getElementById('setupBanner').style.display = 'block';
   }
@@ -1004,26 +1044,33 @@ function onTokenReceived(resp) {
 }
 
 async function afterLogin() {
-  show('authScreen', false);
-  if (!sheetId) { show('configScreen', true); return; }
+  try {
+    show('authScreen', false);
+    if (!sheetId) { show('configScreen', true); return; }
 
-  // 저장된 시트가 열리지 않으면(잘못된 ID·삭제됨·권한 없음) 앱 화면에 갇히지 않도록
-  // 설정 화면으로 되돌려 다시 연결할 수 있게 한다.
-  const check = await verifySheet(sheetId, sheetName);
-  if (!check.ok) {
-    if (check.msg) {
-      document.getElementById('sheetIdInput').value = sheetId;
-      document.getElementById('sheetNameInput').value = sheetName;
-      show('appScreen', false);
-      show('configScreen', true);
-      toast(check.msg + ' 다시 연결해주세요.', 'err');
+    // 저장된 시트가 열리지 않으면(잘못된 ID·삭제됨·권한 없음) 앱 화면에 갇히지 않도록
+    // 설정 화면으로 되돌려 다시 연결할 수 있게 한다.
+    const check = await verifySheet(sheetId, sheetName);
+    if (!check.ok) {
+      if (check.msg) {
+        document.getElementById('sheetIdInput').value = sheetId;
+        document.getElementById('sheetNameInput').value = sheetName;
+        show('appScreen', false);
+        show('configScreen', true);
+        toast(check.msg + ' 다시 연결해주세요.', 'err');
+      }
+      return;
     }
-    return;
-  }
 
-  show('appScreen', true);
-  await ensureHeader();
-  loadData();
+    show('appScreen', true);
+    await ensureHeader();
+    loadData();
+  } catch (e) {
+    console.error('afterLogin error:', e);
+    show('appScreen', false);
+    show('configScreen', true);
+    toast('시트 연결 중 오류가 발생했어요: ' + (e?.result?.error?.message || e?.message || '알 수 없는 오류'), 'err');
+  }
 }
 
 // ── SHEET SETUP ────────────────────────────────────────────
@@ -1205,6 +1252,16 @@ async function loadData() {
   if (cf) cf.value = '';
 
   document.getElementById('grid').innerHTML = '<div class="spinner"><div class="spin"></div></div>';
+
+  // 안전장치: 어떤 이유로든 응답이 오지 않아도 무한 로딩에 갇히지 않게 한다.
+  clearTimeout(window._loadWatchdog);
+  window._loadWatchdog = setTimeout(() => {
+    const grid = document.getElementById('grid');
+    if (grid && grid.querySelector('.spinner')) {
+      showGridError({ message: '응답이 없어 시간이 초과됐어요. 네트워크 상태나 시트 접근 권한을 확인해주세요.' });
+    }
+  }, 15000);
+
   try {
     const res = await gapi.client.sheets.spreadsheets.values.get({
       spreadsheetId: sheetId,
@@ -1232,7 +1289,44 @@ async function loadData() {
       });
     rebuildFilters();
     renderCards(allData);
-  } catch(e) { handleErr(e); }
+    clearTimeout(window._loadWatchdog);
+  } catch(e) {
+    clearTimeout(window._loadWatchdog);
+    handleErr(e);
+    showGridError(e);
+  }
+}
+
+// 실패했을 때 스피너를 계속 돌리지 않고, 원인과 복구 수단을 화면에 보여준다.
+function showGridError(e) {
+  const code = e?.status || e?.result?.error?.code || '';
+  const msg  = e?.result?.error?.message || e?.message || '알 수 없는 오류';
+  document.getElementById('grid').innerHTML = `
+    <div class="empty-state">
+      <div class="empty-icon">⚠️</div>
+      <strong>레퍼런스를 불러오지 못했어요</strong>
+      <p style="word-break:break-word">${code ? esc(String(code)) + ' · ' : ''}${esc(msg)}</p>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:center;">
+        <button class="btn" onclick="loadData()">다시 시도</button>
+        <button class="btn btn-outline" onclick="resetSheetConfig()">시트 연결 재설정</button>
+      </div>
+    </div>`;
+}
+
+// 저장된 시트 설정을 지우고 설정 화면으로 돌아간다(막혔을 때의 탈출구).
+function resetSheetConfig() {
+  const prevId = sheetId, prevName = sheetName;
+  localStorage.removeItem('vrb_sheetId');
+  localStorage.removeItem('vrb_sheetName');
+  sheetId = '';
+  sheetName = '레퍼런스';
+  const idEl = document.getElementById('sheetIdInput');
+  const nmEl = document.getElementById('sheetNameInput');
+  if (idEl) idEl.value = prevId || '';
+  if (nmEl) nmEl.value = prevName || '레퍼런스';
+  show('appScreen', false);
+  show('authScreen', false);
+  show('configScreen', true);
 }
 
 // ── FILTERS ────────────────────────────────────────────────
@@ -1436,6 +1530,7 @@ function openEditModal(rowIndex) {
       id="chip-${esc(p)}">${esc(p)}</button>
   `).join('');
 
+  resetDeleteConfirm();   // 이전에 열었던 삭제 확인 상태가 남지 않도록
   document.getElementById('editModal').classList.add('open');
   setTimeout(() => document.getElementById('eCatBoxRawInput').focus(), 80);
 }
@@ -1452,7 +1547,64 @@ function selectPerson(name) {
 
 function closeEditModal() {
   document.getElementById('editModal').classList.remove('open');
+  resetDeleteConfirm();
   editingRow = null;
+}
+
+// ── 삭제 (2단계 확인) ───────────────────────────────────────
+function requestDeleteRef() {
+  document.getElementById('editFooterDefault').style.display = 'none';
+  document.getElementById('editFooterConfirm').style.display = '';
+}
+
+function cancelDeleteRef() {
+  resetDeleteConfirm();
+}
+
+function resetDeleteConfirm() {
+  const d = document.getElementById('editFooterDefault');
+  const c = document.getElementById('editFooterConfirm');
+  if (d) d.style.display = '';
+  if (c) c.style.display = 'none';
+}
+
+async function confirmDeleteRef() {
+  if (!editingRow) return;
+  const row = editingRow;                       // loadData 전에 값을 붙잡아 둔다
+  const btn = document.getElementById('editDeleteConfirmBtn');
+  btn.textContent = '삭제 중...';
+  btn.disabled = true;
+  try {
+    // 행 삭제는 탭의 숫자 sheetId(gid)가 필요하다
+    const meta = await gapi.client.sheets.spreadsheets.get({ spreadsheetId: sheetId });
+    const sheet = meta.result.sheets.find(s => s.properties.title === sheetName);
+    if (!sheet) throw new Error(`"${sheetName}" 탭을 찾을 수 없어요.`);
+
+    // rowIndex는 1-based 시트 행 번호, deleteDimension은 0-based라 1을 뺀다
+    await gapi.client.sheets.spreadsheets.batchUpdate({
+      spreadsheetId: sheetId,
+      resource: {
+        requests: [{
+          deleteDimension: {
+            range: {
+              sheetId: sheet.properties.sheetId,
+              dimension: 'ROWS',
+              startIndex: row - 1,
+              endIndex: row
+            }
+          }
+        }]
+      }
+    });
+    toast('🗑 삭제됐어요', 'ok');
+    closeEditModal();
+    await loadData();
+  } catch(e) {
+    handleErr(e);
+  } finally {
+    btn.textContent = '삭제';
+    btn.disabled = false;
+  }
 }
 
 function maybeCloseEdit(e) {
